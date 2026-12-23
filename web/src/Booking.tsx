@@ -11,12 +11,16 @@ import {
   type Catalog,
   type Day,
 } from "./lib";
+import { Bob, Plumb } from "./Plumb";
 
 const DAYS = 14;
 
 export function Booking({ catalog }: { catalog: Catalog }) {
-  const [serviceId, setServiceId] = useState<number>();
-  const [professionalId, setProfessionalId] = useState<number>();
+  // Já abre com uma escolha feita, para a régua do dia aparecer de cara.
+  const [serviceId, setServiceId] = useState(catalog.services[0]?.id);
+  const [professionalId, setProfessionalId] = useState(
+    catalog.professionals.find((p) => p.serviceIds.includes(catalog.services[0]?.id ?? 0))?.id,
+  );
   const [days, setDays] = useState<Day[]>();
   const [date, setDate] = useState<string>();
   const [slot, setSlot] = useState<string>();
@@ -27,6 +31,10 @@ export function Booking({ catalog }: { catalog: Catalog }) {
   const [loadError, setLoadError] = useState("");
   const [formError, setFormError] = useState("");
   const [done, setDone] = useState<{ start: string; end: string }>();
+  // Horários que outra pessoa ocupou enquanto esta tela estava aberta.
+  const [closed, setClosed] = useState<string[]>([]);
+  const free = useRef<string[]>([]);
+  const stage = useRef<HTMLElement>(null);
   const request = useRef(0);
   const submitting = useRef(false);
   const doneTitle = useRef<HTMLHeadingElement>(null);
@@ -46,6 +54,10 @@ export function Booking({ catalog }: { catalog: Catalog }) {
       // Ignora respostas antigas que chegam depois de uma mais nova.
       if (current !== request.current) return;
       setLoadError("");
+      const taken = res.days.flatMap((d) => d.taken);
+      const justClosed = free.current.filter((s) => taken.includes(s));
+      if (justClosed.length) setClosed((c) => [...c, ...justClosed]);
+      free.current = res.days.flatMap((d) => d.slots);
       setDays(res.days);
     } catch (e) {
       if (current === request.current) setLoadError(messageOf(e));
@@ -76,6 +88,8 @@ export function Booking({ catalog }: { catalog: Catalog }) {
 
   function resetTimes() {
     request.current++;
+    free.current = [];
+    setClosed([]);
     setDays(undefined);
     setDate(undefined);
     setSlot(undefined);
@@ -122,174 +136,185 @@ export function Booking({ catalog }: { catalog: Catalog }) {
 
   if (done && service && professional && date) {
     return (
-      <section className="done">
-        <h1 ref={doneTitle} tabIndex={-1}>
-          Horário reservado
-        </h1>
-        <p className="done-when">
-          {formatDay(date, longDay)}, {time(done.start)} às {time(done.end)}
-        </p>
-        <p>
-          {service.name} com {professional.name}. O pagamento de {formatPrice(service.priceCents)} é feito no estúdio.
-        </p>
-        <p className="muted">Anote o horário: esta demonstração não envia mensagem de confirmação.</p>
-        <button
-          className="secondary"
-          onClick={() => {
-            setDone(undefined);
-            resetTimes();
-            void refresh();
-          }}
-        >
-          Reservar outro horário
-        </button>
+      <section className="stage stage-done">
+        <div className="done-plumb" aria-hidden="true">
+          <Bob />
+        </div>
+        <div className="done">
+          <h1 ref={doneTitle} tabIndex={-1}>
+            Horário reservado
+          </h1>
+          <p className="done-when">
+            {formatDay(date, longDay)}, {time(done.start)} às {time(done.end)}
+          </p>
+          <p>
+            {service.name} com {professional.name}. O pagamento de {formatPrice(service.priceCents)} é feito no estúdio.
+          </p>
+          <p>Anote o horário: esta demonstração não envia mensagem de confirmação.</p>
+          <div className="done-actions">
+            {catalog.demo && (
+              <a className="primary" href={`/estudio?dia=${date}`}>
+                Ver na agenda do estúdio
+              </a>
+            )}
+            <button
+              className="ghost"
+              onClick={() => {
+                setDone(undefined);
+                resetTimes();
+                void refresh();
+              }}
+            >
+              Reservar outro horário
+            </button>
+          </div>
+        </div>
       </section>
     );
   }
 
   const day = days?.find((d) => d.date === date);
-  const hour = (iso: string) => Number(time(iso).slice(0, 2));
-  const periods = [
-    { label: "Manhã", slots: day?.slots.filter((s) => hour(s) < 12) ?? [] },
-    { label: "Tarde", slots: day?.slots.filter((s) => hour(s) >= 12 && hour(s) < 18) ?? [] },
-    { label: "Noite", slots: day?.slots.filter((s) => hour(s) >= 18) ?? [] },
-  ].filter((p) => p.slots.length > 0);
+  const rows = day
+    ? [...day.slots.map((at) => ({ at, free: true })), ...day.taken.map((at) => ({ at, free: false }))].sort((a, b) =>
+        a.at.localeCompare(b.at),
+      )
+    : [];
+  // Sem escolha, o prumo espera no primeiro horário livre.
+  const mark = slot ?? day?.slots[0];
+
+  const status = (
+    <p className="notice" role="status">
+      {notice}
+    </p>
+  );
 
   return (
-    <>
-      <h1>Reserve seu horário</h1>
-      {catalog.demo && (
-        <p className="demo-note">
-          Estúdio fictício para demonstração. Use nome e telefone inventados: as reservas são apagadas todo dia. Depois,{" "}
-          <a href="/estudio">veja a agenda do estúdio</a>.
-        </p>
-      )}
-      <div className="booking">
-        <div className="choices">
-          <fieldset>
-            <legend>O que você quer fazer?</legend>
-            <div className="services">
-              {catalog.services.map((s) => (
-                <label key={s.id} className="option service">
-                  <input type="radio" name="servico" checked={s.id === serviceId} onChange={() => chooseService(s.id)} />
-                  <span className="service-name">{s.name}</span>
-                  <span className="service-price">{formatPrice(s.priceCents)}</span>
-                  <span className="service-info">
-                    {s.description} {s.durationMin} min.
-                  </span>
-                </label>
-              ))}
-            </div>
-          </fieldset>
-
-          {service && (
-            <fieldset>
-              <legend>Com quem?</legend>
-              <div className="people">
-                {available.map((p) => (
-                  <label key={p.id} className="option person">
-                    <input
-                      type="radio"
-                      name="profissional"
-                      checked={p.id === professionalId}
-                      onChange={() => chooseProfessional(p.id)}
-                    />
-                    <strong>{p.name}</strong>
-                    <span>{p.role}</span>
-                  </label>
+    <section className="stage" ref={stage}>
+      <Plumb stage={stage} target={`${serviceId}/${professionalId}/${mark}`} />
+      <div className="wrap booking">
+        <div className="pick">
+          <h1>
+            Seu horário, <span>no prumo.</span>
+          </h1>
+          <div className="selects">
+            <label>
+              Serviço
+              <select value={serviceId} onChange={(e) => chooseService(Number(e.target.value))}>
+                {catalog.services.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name}
+                  </option>
                 ))}
-              </div>
-            </fieldset>
+              </select>
+            </label>
+            <label>
+              Com
+              <select value={professionalId} onChange={(e) => chooseProfessional(Number(e.target.value))}>
+                {available.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          {service && (
+            <p className="terms">
+              <strong>
+                {service.durationMin} min, {formatPrice(service.priceCents)}.
+              </strong>{" "}
+              {service.description}
+            </p>
           )}
-
-          {professional && (
-            <section id="horarios" aria-label="Dia e horário">
-              <h2>Quando?</h2>
-              <p className="notice" role="status">
-                {notice}
-              </p>
-              {loadError && (
-                <div className="problem" role="alert">
-                  <p>{loadError}</p>
-                  <button className="secondary" onClick={() => void refresh()}>
-                    Tentar de novo
-                  </button>
-                </div>
-              )}
-              {!days && !loadError && <p className="muted">Buscando horários…</p>}
-              {days && (
-                <>
-                  <div className="days">
-                    {days.map((d) => (
-                      <button
-                        key={d.date}
-                        className="day"
-                        aria-pressed={d.date === date}
-                        aria-label={`${formatDay(d.date, longDay)}${d.slots.length ? "" : ", sem horários"}`}
-                        disabled={d.slots.length === 0}
-                        onClick={() => {
-                          setDate(d.date);
-                          setSlot(undefined);
-                          setNotice("");
-                        }}
-                      >
-                        <span>{formatDay(d.date, { weekday: "short" }).replace(".", "")}</span>
-                        <strong>{formatDay(d.date, { day: "numeric" })}</strong>
-                        <span>{formatDay(d.date, { month: "short" }).replace(".", "")}</span>
-                      </button>
-                    ))}
-                  </div>
-                  {periods.map((p) => (
-                    <div key={p.label} className="period">
-                      <h3>{p.label}</h3>
-                      <div className="slots">
-                        {p.slots.map((s) => (
-                          <button
-                            key={s}
-                            className="slot"
-                            aria-pressed={s === slot}
-                            onClick={() => {
-                              setSlot(s);
-                              setNotice("");
-                            }}
-                          >
-                            {time(s)}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  ))}
-                  {periods.length === 0 && (
-                    <p className="muted">Sem horários livres {date ? "neste dia" : "nas próximas duas semanas"}.</p>
-                  )}
-                </>
-              )}
-            </section>
-          )}
-
-          {slot && date && (
-            <div className="continue">
-              <span>
-                {formatDay(date, { weekday: "short", day: "numeric", month: "short" })}, {time(slot)}
-              </span>
-              <a className="primary" href="#dados">
-                Continuar
-              </a>
+          {days && (
+            <div className="days" role="group" aria-label="Dia">
+              {days.map((d) => (
+                <button
+                  key={d.date}
+                  className="day"
+                  aria-pressed={d.date === date}
+                  aria-label={`${formatDay(d.date, longDay)}${d.slots.length ? "" : ", sem horários"}`}
+                  disabled={d.slots.length === 0}
+                  onClick={() => {
+                    setDate(d.date);
+                    setSlot(undefined);
+                    setNotice("");
+                  }}
+                >
+                  <span>{formatDay(d.date, { weekday: "short" }).replace(".", "")}</span>
+                  <strong>{formatDay(d.date, { day: "numeric" })}</strong>
+                </button>
+              ))}
             </div>
           )}
         </div>
 
-        <section id="dados" className={slot ? "summary" : "summary summary-empty"} aria-label="Sua reserva">
-          <h2>Sua reserva</h2>
+        <section id="horarios" className="ruler-wrap" aria-label="Horários">
+          <h2 className="ruler-day">{date ? formatDay(date, longDay) : "Horários"}</h2>
+          {loadError && (
+            <div className="problem" role="alert">
+              <p>{loadError}</p>
+              <button className="secondary" onClick={() => void refresh()}>
+                Tentar de novo
+              </button>
+            </div>
+          )}
+          {!days && !loadError && <p className="ruler-message">Buscando horários…</p>}
+          {days && !day?.slots.length && (
+            <p className="ruler-message">Sem horários livres {date ? "neste dia" : "nas próximas duas semanas"}.</p>
+          )}
+          <ol className="ruler" data-ruler>
+            {rows.map((r, i) => {
+              const label = time(r.at);
+              const previous = rows[i - 1];
+              const pause = previous && Date.parse(r.at) - Date.parse(previous.at) > 30 * 60_000;
+              const kind = label.endsWith("00") ? "tick tick-hour" : "tick";
+              return (
+                <li key={r.at} className={pause ? "after-pause" : undefined} data-plumb={r.at === mark ? "" : undefined}>
+                  {r.free ? (
+                    <button
+                      className={kind}
+                      aria-pressed={r.at === slot}
+                      onClick={() => {
+                        setSlot(r.at);
+                        setNotice("");
+                      }}
+                    >
+                      {label}
+                    </button>
+                  ) : (
+                    <p className={`${kind} tick-taken${closed.includes(r.at) ? " tick-closed" : ""}`}>
+                      {label} <span>{closed.includes(r.at) ? "acabou de fechar" : "ocupado"}</span>
+                    </p>
+                  )}
+                </li>
+              );
+            })}
+          </ol>
+          <div className="bar">
+            {status}
+            {slot && date && (
+              <div className="bar-next">
+                <span>
+                  {formatDay(date, { weekday: "short", day: "numeric", month: "short" })}, {time(slot)}
+                </span>
+                <a className="primary" href="#dados">
+                  Continuar
+                </a>
+              </div>
+            )}
+          </div>
+        </section>
+
+        <section id="dados" className={slot ? "sheet" : "sheet sheet-empty"} aria-label="Sua reserva">
+          {status}
           {service && professional && slot && date ? (
             <>
-              <p className="summary-when">
+              <h2>
                 {formatDay(date, longDay)}, {time(slot)}
-              </p>
+              </h2>
               <p>
-                {service.name} com {professional.name}
-                <br />
-                {service.durationMin} min, {formatPrice(service.priceCents)}
+                {service.name} com {professional.name}, {formatPrice(service.priceCents)} pagos no estúdio.
               </p>
               <form onSubmit={submit}>
                 <label>
@@ -315,6 +340,11 @@ export function Booking({ catalog }: { catalog: Catalog }) {
                     maxLength={20}
                   />
                 </label>
+                {catalog.demo && (
+                  <p className="demo-note">
+                    Estúdio fictício: use nome e telefone inventados. As reservas são apagadas todo dia.
+                  </p>
+                )}
                 {formError && (
                   <p className="field-error" role="alert">
                     {formError}
@@ -326,10 +356,10 @@ export function Booking({ catalog }: { catalog: Catalog }) {
               </form>
             </>
           ) : (
-            <p className="muted">Escolha o serviço e o horário para continuar.</p>
+            <p>Toque em um horário da régua para reservar.</p>
           )}
         </section>
       </div>
-    </>
+    </section>
   );
 }

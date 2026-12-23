@@ -10,7 +10,7 @@ export type Catalog = {
   services: Service[];
   professionals: Professional[];
 };
-export type Day = { date: string; slots: string[] };
+export type Day = { date: string; slots: string[]; taken: string[] };
 export type Entry = {
   id: number;
   professionalId: number;

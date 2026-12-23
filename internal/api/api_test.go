@@ -476,3 +476,66 @@ func TestLoginLimitUsesConfiguredIPHeader(t *testing.T) {
 		t.Errorf("outro visitante não pode ser bloqueado junto: obtido %d", code)
 	}
 }
+
+func TestPublicRace(t *testing.T) {
+	t.Parallel()
+	e := setup(t, 1000, func(c *api.Config) { c.Demo = true })
+	// Vários visitantes ao mesmo tempo: cada teste tem exatamente um vencedor.
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Go(func() {
+			code, body := send(t, http.DefaultClient, "POST", e.URL+"/api/race", nil)
+			var got struct{ Attempts []store.Attempt }
+			if err := json.Unmarshal([]byte(body), &got); code != 200 || err != nil || len(got.Attempts) != 60 {
+				t.Errorf("resposta inesperada: %d %v %s", code, err, body)
+				return
+			}
+			won := 0
+			for _, a := range got.Attempts {
+				if a.Won {
+					won++
+				}
+			}
+			if won != 1 {
+				t.Errorf("esperado 1 vencedor, obtido %d", won)
+			}
+		})
+	}
+	wg.Wait()
+	conn, err := pgx.Connect(t.Context(), e.dbURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(t.Context())
+	var left, booked int
+	if err := conn.QueryRow(t.Context(), "SELECT (SELECT count(*) FROM races), (SELECT count(*) FROM bookings)").Scan(&left, &booked); err != nil || left != 0 || booked != 0 {
+		t.Errorf("o teste não pode deixar rastros: %d testes, %d reservas (%v)", left, booked, err)
+	}
+	for range 8 {
+		send(t, http.DefaultClient, "POST", e.URL+"/api/race", nil)
+	}
+	if code, _ := send(t, http.DefaultClient, "POST", e.URL+"/api/race", nil); code != 429 {
+		t.Errorf("esperado limite de uso, obtido %d", code)
+	}
+}
+
+func TestAvailabilitySeparatesFreeFromTaken(t *testing.T) {
+	t.Parallel()
+	e := setup(t, 1000)
+	send(t, http.DefaultClient, "POST", e.URL+"/api/bookings", booking(e.at(10, 0)))
+	_, body := send(t, http.DefaultClient, "GET", e.URL+"/api/availability?service=2&professional=1&days=3", nil)
+	var got struct {
+		Days []struct{ Slots, Taken []time.Time }
+	}
+	if err := json.Unmarshal([]byte(body), &got); err != nil || len(got.Days) != 3 {
+		t.Fatalf("resposta inesperada: %s (%v)", body, err)
+	}
+	var taken []string
+	for _, slot := range got.Days[2].Taken {
+		taken = append(taken, slot.Format("15:04"))
+	}
+	// A aula das 10:00 dura uma hora e também impede começar às 9:30 e às 10:30.
+	if strings.Join(taken, " ") != "09:30 10:00 10:30" {
+		t.Errorf("ocupados: %v", taken)
+	}
+}

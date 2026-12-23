@@ -4,6 +4,8 @@ Agenda online para estúdios e clínicas, feita em Go, PostgreSQL e React. O cli
 
 **[Ver o site no ar](https://agendamento-go-production.up.railway.app)** · [Agenda do estúdio](https://agendamento-go-production.up.railway.app/estudio), no botão "Ver como estúdio"
 
+![Um fio de prumo amarelo para às dez horas na régua de um dia de agendamentos](web/public/og.png)
+
 O Estúdio Prumo, os profissionais e os clientes da demonstração são fictícios.
 
 ## Como rodar
@@ -55,9 +57,14 @@ Com `DEMO_MODE=true`, a área do estúdio ganha o botão "Ver como estúdio", qu
 
 - **Só leitura:** a sessão de visita recebe 403 em qualquer alteração.
 - **Dados mascarados no servidor:** o nome e o telefone completos nunca chegam ao navegador do visitante.
+- **Tente quebrar:** um botão na página de reserva dispara 60 reservas simultâneas no servidor e mostra a resposta de cada uma. O teste usa a mesma trava e a mesma restrição da agenda, em tabelas e conexões separadas, com limite por visitante.
 - **Renovação diária:** na virada do dia, no fuso do estúdio, todas as reservas são apagadas e os exemplos voltam para as próximas duas semanas.
 
 A limpeza só funciona em bancos criados como demonstração. Se `DEMO_MODE` for ligado em um banco com outros dados, o servidor não inicia e nada é apagado.
+
+## Visual
+
+O dia é uma régua e um fio de prumo desce até a hora escolhida. As decisões e as referências estão em [docs/design.md](docs/design.md). As fontes Anybody e Familjen Grotesk usam a licença OFL, incluída em `web/public/fonts`.
 
 ## Testes
 

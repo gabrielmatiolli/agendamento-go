@@ -67,7 +67,10 @@ type Entry struct {
 	End            time.Time `json:"end"`
 }
 
-type Store struct{ pool *pgxpool.Pool }
+type Store struct {
+	pool  *pgxpool.Pool
+	races *pgxpool.Pool // só para o teste público de reservas simultâneas
+}
 
 func Open(ctx context.Context, url string) (*Store, error) {
 	pool, err := pgxpool.New(ctx, url)
@@ -78,10 +81,26 @@ func Open(ctx context.Context, url string) (*Store, error) {
 		pool.Close()
 		return nil, err
 	}
-	return &Store{pool}, nil
+	cfg := pool.Config()
+	cfg.MaxConns, cfg.MinConns = raceConns, 0
+	cfg.MaxConnIdleTime = time.Minute
+	races, err := pgxpool.NewWithConfig(ctx, cfg)
+	if err != nil {
+		pool.Close()
+		return nil, err
+	}
+	return &Store{pool, races}, nil
 }
 
-func (s *Store) Close() { s.pool.Close() }
+func (s *Store) Close() {
+	s.pool.Close()
+	s.races.Close()
+}
+
+func isOverlap(err error) bool {
+	pgErr, ok := errors.AsType[*pgconn.PgError](err)
+	return ok && pgErr.Code == exclusionViolation
+}
 
 func (s *Store) Ping(ctx context.Context) error { return s.pool.Ping(ctx) }
 
@@ -187,7 +206,7 @@ func (s *Store) reserve(ctx context.Context, professionalID int64, insert string
 		}
 		return notify(ctx, tx, professionalID)
 	})
-	if pgErr, ok := errors.AsType[*pgconn.PgError](err); ok && pgErr.Code == exclusionViolation {
+	if isOverlap(err) {
 		return ErrTaken
 	}
 	return err

@@ -60,3 +60,17 @@ CREATE TABLE IF NOT EXISTS demo (
     only_row   boolean PRIMARY KEY DEFAULT true CHECK (only_row),
     last_reset date
 );
+
+-- Teste público das reservas simultâneas. Repete a restrição de bookings em
+-- tabelas próprias, para não ocupar horários da agenda.
+CREATE TABLE IF NOT EXISTS races (
+    id         bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS race_bookings (
+    race_id bigint NOT NULL REFERENCES races ON DELETE CASCADE,
+    during  tstzrange NOT NULL,
+    CONSTRAINT race_bookings_sem_sobreposicao
+        EXCLUDE USING gist (race_id WITH =, during WITH &&)
+);

@@ -3,6 +3,7 @@ package api
 
 import (
 	"cmp"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -40,6 +41,8 @@ type Server struct {
 	logins   *limiter
 	visits   *limiter
 	bookings *limiter
+	races    *limiter
+	racing   chan struct{} // vaga única: um teste por vez
 }
 
 func New(cfg Config, st *store.Store, hub *Hub, web fs.FS) http.Handler {
@@ -48,6 +51,8 @@ func New(cfg Config, st *store.Store, hub *Hub, web fs.FS) http.Handler {
 		logins:   newLimiter(8, 5*time.Minute),
 		visits:   newLimiter(30, 5*time.Minute),
 		bookings: newLimiter(cfg.BookingLimit, 10*time.Minute),
+		races:    newLimiter(12, 5*time.Minute),
+		racing:   make(chan struct{}, 1),
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", s.health)
@@ -55,6 +60,7 @@ func New(cfg Config, st *store.Store, hub *Hub, web fs.FS) http.Handler {
 	mux.HandleFunc("GET /api/availability", s.availability)
 	mux.HandleFunc("GET /api/events", s.events)
 	mux.HandleFunc("POST /api/bookings", s.book)
+	mux.HandleFunc("POST /api/race", s.race)
 	mux.HandleFunc("POST /api/admin/login", s.login)
 	mux.HandleFunc("POST /api/admin/demo", s.demoLogin)
 	mux.HandleFunc("POST /api/admin/logout", s.viewer(s.logout))
@@ -133,7 +139,8 @@ func (s *Server) catalog(w http.ResponseWriter, r *http.Request) {
 
 type dayAvailability struct {
 	Date  string      `json:"date"`
-	Slots []time.Time `json:"slots"`
+	Slots []time.Time `json:"slots"` // livres
+	Taken []time.Time `json:"taken"` // dentro do expediente, mas ocupados
 }
 
 func (s *Server) availability(w http.ResponseWriter, r *http.Request) {
@@ -167,7 +174,11 @@ func (s *Server) availability(w http.ResponseWriter, r *http.Request) {
 	out := make([]dayAvailability, days)
 	for i := range out {
 		day := first.AddDate(0, 0, i)
-		out[i] = dayAvailability{day.Format(time.DateOnly), agenda.Slots(day, shifts, busy, svc.Duration(), s.cfg.Now())}
+		free := agenda.Slots(day, shifts, busy, svc.Duration(), s.cfg.Now())
+		taken := slices.DeleteFunc(agenda.Slots(day, shifts, nil, svc.Duration(), s.cfg.Now()), func(t time.Time) bool {
+			return slices.ContainsFunc(free, t.Equal)
+		})
+		out[i] = dayAvailability{day.Format(time.DateOnly), free, taken}
 	}
 	reply(w, http.StatusOK, map[string]any{"days": out})
 }
@@ -230,6 +241,35 @@ func (s *Server) book(w http.ResponseWriter, r *http.Request) {
 	default:
 		reply(w, http.StatusCreated, map[string]any{"start": period.Start, "end": period.End})
 	}
+}
+
+const raceSize = 60
+
+// race roda o teste "Tente quebrar". Só existe no modo demonstração.
+func (s *Server) race(w http.ResponseWriter, r *http.Request) {
+	if !s.cfg.Demo {
+		fail(w, http.StatusNotFound, "Endereço não encontrado.")
+		return
+	}
+	if !s.races.allow(s.clientIP(r)) {
+		fail(w, http.StatusTooManyRequests, "Você já testou bastante. Tente de novo em 5 minutos.")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	select {
+	case s.racing <- struct{}{}:
+		defer func() { <-s.racing }()
+	case <-ctx.Done():
+		fail(w, http.StatusServiceUnavailable, "Há muita gente testando agora. Tente de novo em instantes.")
+		return
+	}
+	attempts, err := s.store.Race(ctx, raceSize)
+	if err != nil {
+		internal(w, r, err)
+		return
+	}
+	reply(w, http.StatusOK, map[string]any{"attempts": attempts})
 }
 
 // events mantém a conexão aberta e avisa qual agenda mudou (Server-Sent Events).

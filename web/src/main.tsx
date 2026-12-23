@@ -1,6 +1,8 @@
 import { StrictMode, useCallback, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Booking } from "./Booking";
+import { Built } from "./Built";
+import { Race } from "./Race";
 import { Studio } from "./Studio";
 import { api, messageOf, type Catalog } from "./lib";
 import "./style.css";
@@ -23,7 +25,6 @@ function App() {
     <>
       <header className="top">
         <a className="brand" href="/">
-          <img src="/favicon.svg" alt="" width="32" height="32" />
           {catalog?.studio ?? "Agendamento"}
         </a>
         <a className="top-link" href={inStudio ? "/" : "/estudio"}>
@@ -32,20 +33,35 @@ function App() {
       </header>
       <main>
         {error ? (
-          <div className="problem" role="alert">
-            <p>{error}</p>
-            <button className="secondary" onClick={load}>
-              Tentar de novo
-            </button>
+          <div className="stage stage-message">
+            <div className="problem" role="alert">
+              <p>{error}</p>
+              <button className="secondary" onClick={load}>
+                Tentar de novo
+              </button>
+            </div>
           </div>
         ) : !catalog ? (
-          <p className="muted">Carregando…</p>
+          <p className="stage stage-message">Carregando…</p>
         ) : inStudio ? (
           <Studio catalog={catalog} />
         ) : (
-          <Booking catalog={catalog} />
+          <>
+            <Booking catalog={catalog} />
+            {catalog.demo && (
+              <>
+                <Race />
+                <Built />
+              </>
+            )}
+          </>
         )}
       </main>
+      {catalog?.demo && (
+        <footer className="foot">
+          <p className="wrap">{catalog.studio} é um estúdio fictício, criado para demonstrar este sistema de reservas.</p>
+        </footer>
+      )}
     </>
   );
 }
