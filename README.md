@@ -2,6 +2,8 @@
 
 Agenda online para estúdios e clínicas, feita em Go, PostgreSQL e React. O cliente reserva pelo celular sem criar conta, e duas pessoas nunca ficam com o mesmo horário.
 
+**[Ver o site no ar](https://agendamento-go-production.up.railway.app)** · [Agenda do estúdio](https://agendamento-go-production.up.railway.app/estudio), no botão "Ver como estúdio"
+
 O Estúdio Prumo, os profissionais e os clientes da demonstração são fictícios.
 
 ## Como rodar
@@ -78,8 +80,10 @@ O `railway.json` já aponta para o `Dockerfile` e para a verificação de saúde
 
 1. Crie um projeto a partir do repositório no GitHub.
 2. Adicione um banco PostgreSQL ao projeto.
-3. No serviço da aplicação, defina `DATABASE_URL=${{Postgres.DATABASE_URL}}`, `ADMIN_PASSWORD`, `BEHIND_PROXY=true` e `DEMO_MODE=true`.
-4. Em Networking, gere o domínio público.
+3. No serviço da aplicação, defina `DATABASE_URL=${{Postgres.DATABASE_URL}}`, `ADMIN_PASSWORD`, `BEHIND_PROXY=true`, `CLIENT_IP_HEADER=X-Real-IP` e `DEMO_MODE=true`. Não use as variáveis sugeridas pelo painel: elas vêm do `.env.example` e trazem a senha de teste.
+4. Em Networking, gere o domínio público apontando para a porta 8080.
+
+O Railway informa o IP do visitante em `X-Real-IP`. Sem `CLIENT_IP_HEADER`, o limite de tentativas de senha e de reservas não funciona lá.
 
 ## Limites atuais
 

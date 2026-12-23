@@ -2,6 +2,7 @@
 package api
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -24,9 +25,12 @@ type Config struct {
 	AdminPassword string
 	Location      *time.Location
 	BehindProxy   bool
-	Now           func() time.Time // trocado nos testes
-	BookingLimit  int              // reservas por IP a cada 10 minutos
-	Demo          bool             // libera a visita só para leitura à área do estúdio
+	// ClientIPHeader é o cabeçalho em que o proxy informa o IP do visitante.
+	// Só é lido com BehindProxy; vazio equivale a X-Forwarded-For.
+	ClientIPHeader string
+	Now            func() time.Time // trocado nos testes
+	BookingLimit   int              // reservas por IP a cada 10 minutos
+	Demo           bool             // libera a visita só para leitura à área do estúdio
 }
 
 type Server struct {
@@ -268,11 +272,11 @@ func (s *Server) today() time.Time {
 	return time.Date(y, m, d, 0, 0, 0, 0, s.cfg.Location)
 }
 
-// clientIP usa o último endereço do X-Forwarded-For, que é o único escrito
-// pelo nosso proxy; os anteriores podem ser forjados pelo cliente.
+// clientIP usa o último endereço do cabeçalho: em X-Forwarded-For, é o escrito
+// pelo proxy mais próximo; os anteriores podem ser forjados pelo cliente.
 func (s *Server) clientIP(r *http.Request) string {
 	if s.cfg.BehindProxy {
-		if v := r.Header.Values("X-Forwarded-For"); len(v) > 0 {
+		if v := r.Header.Values(cmp.Or(s.cfg.ClientIPHeader, "X-Forwarded-For")); len(v) > 0 {
 			parts := strings.Split(v[len(v)-1], ",")
 			return strings.TrimSpace(parts[len(parts)-1])
 		}

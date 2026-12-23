@@ -68,7 +68,7 @@ func run() error {
 		Addr: listenAddr(),
 		Handler: api.New(api.Config{
 			Studio: env("STUDIO_NAME", "Estúdio Prumo"), AdminPassword: password, Location: loc,
-			BehindProxy: env("BEHIND_PROXY", "false") == "true", Now: time.Now, BookingLimit: 10, Demo: demo,
+			BehindProxy: env("BEHIND_PROXY", "false") == "true", ClientIPHeader: env("CLIENT_IP_HEADER", ""), Now: time.Now, BookingLimit: 10, Demo: demo,
 		}, st, hub, web.Files()),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,

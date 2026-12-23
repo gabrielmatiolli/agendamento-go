@@ -448,3 +448,31 @@ func TestDemoNeverTouchesRealDatabase(t *testing.T) {
 		t.Errorf("a reserva real deveria continuar: %v, %v", busy, err)
 	}
 }
+
+func TestLoginLimitUsesConfiguredIPHeader(t *testing.T) {
+	t.Parallel()
+	e := setup(t, 1000, func(c *api.Config) { c.BehindProxy, c.ClientIPHeader = true, "X-Real-IP" })
+	try := func(realIP, forwarded string) int {
+		t.Helper()
+		req, _ := http.NewRequest("POST", e.URL+"/api/admin/login", strings.NewReader(`{"password":"errada"}`))
+		req.Header.Set("X-Real-IP", realIP)
+		req.Header.Set("X-Forwarded-For", forwarded)
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res.Body.Close()
+		return res.StatusCode
+	}
+	for i := range 8 {
+		if code := try("198.51.100.1", fmt.Sprintf("203.0.113.%d", i)); code != 401 {
+			t.Fatalf("tentativa %d: esperado 401, obtido %d", i+1, code)
+		}
+	}
+	if code := try("198.51.100.1", "203.0.113.99"); code != 429 {
+		t.Errorf("trocar X-Forwarded-For não pode driblar o limite: obtido %d", code)
+	}
+	if code := try("198.51.100.2", "203.0.113.99"); code != 401 {
+		t.Errorf("outro visitante não pode ser bloqueado junto: obtido %d", code)
+	}
+}
